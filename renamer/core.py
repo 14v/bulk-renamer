@@ -21,7 +21,7 @@ class RenameItem:
     rel_display: str
     new_name: str
     selected: bool = True
-    status: str = "Без изменений"
+    status: str = "Unchanged"
     tag: str = "unchanged"
     created: datetime | None = None
 

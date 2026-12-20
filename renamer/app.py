@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -26,38 +25,38 @@ from .preview_table import PreviewTable
 
 # Пресеты поиска и замены: название -> (найти, заменить на, regex)
 REPLACE_PRESETS: dict[str, tuple[str, str, bool]] = {
-    "Без пробелов": (" ", "_", False),
+    "No spaces": (" ", "_", False),
 }
 
 
 # Режимы блока «Дата»: значение -> подпись
 DATE_MODES = (
-    ("none", "Не менять"),
-    ("created", "Добавить дату создания файла"),
-    ("from_name", "Перенести дату из имени в начало"),
+    ("none", "Keep as is"),
+    ("created", "Add file creation date"),
+    ("from_name", "Move date from name to start"),
 )
 
 
 # Колонки предпросмотра: (ключ, заголовок, ширина в символах, растягивать)
 LINES_VIEW_COLUMNS = (
     ("selected", "✓", 3, False),
-    ("name", "Текущее / новое имя", 60, True),
-    ("status", "Статус", 20, False),
+    ("name", "Current / new name", 60, True),
+    ("status", "Status", 20, False),
 )
 COLUMNS_VIEW_COLUMNS = (
     ("selected", "✓", 3, False),
-    ("old_name", "Текущее имя", 34, True),
-    ("new_name", "Новое имя", 34, True),
-    ("status", "Статус", 20, False),
+    ("old_name", "Current name", 34, True),
+    ("new_name", "New name", 34, True),
+    ("status", "Status", 20, False),
 )
 
 
 class BulkRenamerApp(tk.Tk):
     def __init__(self, initial_folder: Path | None = None) -> None:
         super().__init__()
-        self.title("Массовое переименование файлов")
-        self.geometry("1080x880")
-        self.minsize(900, 800)
+        self.title("Bulk File Renamer")
+        self.geometry("1080x920")
+        self.minsize(900, 840)
 
         self.items: list[RenameItem] = []
         self.undo_history: list[list[tuple[Path, Path]]] = []
@@ -95,9 +94,9 @@ class BulkRenamerApp(tk.Tk):
                 style.theme_use(theme)
                 break
 
-        style.configure("Title.TLabel", font=("Segoe UI", 11, "bold") if sys.platform == "win32" else ("Helvetica", 12, "bold"))
         style.configure("Hint.TLabel", foreground="#555555")
-        style.configure("Accent.TButton", padding=(12, 6))
+        style.configure("Accent.TButton", padding=(12, 6), foreground="#2e7d32")
+        style.map("Accent.TButton", foreground=[("disabled", "#a3a3a3"), ("pressed", "#1b5e20"), ("active", "#1b5e20")])
         style.configure("Treeview", rowheight=26)
 
     def _init_vars(self) -> None:
@@ -127,36 +126,36 @@ class BulkRenamerApp(tk.Tk):
 
         self.case_mode_var = tk.StringVar(value="lower")
         self.new_ext_var = tk.StringVar()
-        self.status_var = tk.StringVar(value="Выберите папку с файлами для начала работы.")
+        self.status_var = tk.StringVar(value="Choose a folder with files to get started.")
 
     def _build_ui(self) -> None:
         root_frame = ttk.Frame(self, padding=12)
         root_frame.pack(fill=tk.BOTH, expand=True)
 
         # 1. Панель выбора папки
-        folder_frame = ttk.LabelFrame(root_frame, text="1. Источник файлов", padding=10)
+        folder_frame = ttk.LabelFrame(root_frame, text="1. Source files", padding=10)
         folder_frame.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(folder_frame, text="Папка:").grid(row=0, column=0, sticky=tk.W, padx=(0, 6))
+        ttk.Label(folder_frame, text="Folder:").grid(row=0, column=0, sticky=tk.W, padx=(0, 6))
         folder_entry = ttk.Entry(folder_frame, textvariable=self.folder_var)
         folder_entry.grid(row=0, column=1, sticky=tk.EW, padx=(0, 6))
-        ttk.Button(folder_frame, text="Обзор...", command=self._choose_folder).grid(row=0, column=2, padx=(0, 6))
-        ttk.Button(folder_frame, text="Обновить", command=self._load_files).grid(row=0, column=3)
+        ttk.Button(folder_frame, text="Browse...", command=self._choose_folder).grid(row=0, column=2, padx=(0, 6))
+        ttk.Button(folder_frame, text="Refresh", command=self._load_files).grid(row=0, column=3)
 
         options_row = ttk.Frame(folder_frame)
         options_row.grid(row=1, column=0, columnspan=4, sticky=tk.EW, pady=(8, 0))
         ttk.Checkbutton(
             options_row,
-            text="Включать подпапки",
+            text="Include subfolders",
             variable=self.recursive_var,
             command=self._load_files,
         ).pack(side=tk.LEFT, padx=(0, 16))
 
-        ttk.Label(options_row, text="Фильтр расширений (например: jpg, png или *):").pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Label(options_row, text="Extension filter (e.g. jpg, png or *):").pack(side=tk.LEFT, padx=(0, 6))
         ext_entry = ttk.Entry(options_row, textvariable=self.ext_filter_var, width=22)
         ext_entry.pack(side=tk.LEFT)
         ext_entry.bind("<Return>", lambda _e: self._load_files())
-        ttk.Button(options_row, text="Применить фильтр", command=self._load_files).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(options_row, text="Apply filter", command=self._load_files).pack(side=tk.LEFT, padx=(6, 0))
 
         folder_frame.columnconfigure(1, weight=1)
 
@@ -178,32 +177,34 @@ class BulkRenamerApp(tk.Tk):
 
         ttk.Label(bottom_frame, textvariable=self.status_var, style="Hint.TLabel").pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        self.undo_btn = ttk.Button(bottom_frame, text="Отменить последнее", command=self._undo_last, state=tk.DISABLED)
+        self.undo_btn = ttk.Button(bottom_frame, text="Undo last", command=self._undo_last, state=tk.DISABLED)
         self.undo_btn.pack(side=tk.RIGHT, padx=(6, 0))
 
-        ttk.Button(bottom_frame, text="Сбросить правила", command=self._reset_rules).pack(side=tk.RIGHT, padx=(6, 0))
         self.rename_btn = ttk.Button(
             bottom_frame,
-            text="Переименовать выбранные",
+            text="▶ Rename selected",
             style="Accent.TButton",
+            state=tk.DISABLED,
             command=self._execute_rename,
         )
         self.rename_btn.pack(side=tk.RIGHT)
 
     def _build_rules_panel(self, parent: ttk.Frame) -> None:
+        ttk.Label(parent, text="2. Rules").pack(anchor=tk.W, pady=(6, 22))  # блок Date на уровне таблицы
+
         # Дата
-        date_box = ttk.LabelFrame(parent, text="Дата", padding=8)
-        date_box.pack(fill=tk.X, pady=(0, 8))
+        date_box = ttk.LabelFrame(parent, text="Date", padding=8)
+        date_box.pack(fill=tk.X, pady=(0, 4))
         for value, label in DATE_MODES:
             ttk.Radiobutton(date_box, text=label, value=value, variable=self.date_mode_var).pack(anchor=tk.W)
         time_row = ttk.Frame(date_box)
         time_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Checkbutton(time_row, text="Со временем", variable=self.date_with_time_var).pack(side=tk.LEFT)
-        ttk.Label(time_row, text="2026-12-31_12-59_имя", style="Hint.TLabel").pack(side=tk.RIGHT)
+        ttk.Checkbutton(time_row, text="With time", variable=self.date_with_time_var).pack(side=tk.LEFT)
+        ttk.Label(time_row, text="2026-12-31_12-59_name", style="Hint.TLabel").pack(side=tk.RIGHT)
 
         # Поиск и замена
-        replace_box = ttk.LabelFrame(parent, text="Поиск и замена", padding=8)
-        replace_box.pack(fill=tk.X, pady=(0, 8))
+        replace_box = ttk.LabelFrame(parent, text="Find and replace", padding=8)
+        replace_box.pack(fill=tk.X, pady=(0, 4))
 
         row = 0
         for name, var in self.preset_vars.items():
@@ -212,20 +213,20 @@ class BulkRenamerApp(tk.Tk):
 
         ttk.Checkbutton(
             replace_box,
-            text="Текст",
+            text="Text",
             variable=self.custom_replace_var,
             command=self._update_custom_replace_state,
         ).grid(row=row, column=0, columnspan=2, sticky=tk.W)
         row += 1
 
         self.custom_replace_widgets: list[ttk.Widget] = []
-        find_label = ttk.Label(replace_box, text="Найти:")
+        find_label = ttk.Label(replace_box, text="Find:")
         find_label.grid(row=row, column=0, sticky=tk.W, padx=(20, 0))
         find_entry = ttk.Entry(replace_box, textvariable=self.find_var)
         find_entry.grid(row=row, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
         row += 1
 
-        replace_label = ttk.Label(replace_box, text="Заменить на:")
+        replace_label = ttk.Label(replace_box, text="Replace with:")
         replace_label.grid(row=row, column=0, sticky=tk.W, padx=(20, 0))
         replace_entry = ttk.Entry(replace_box, textvariable=self.replace_var)
         replace_entry.grid(row=row, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
@@ -235,7 +236,7 @@ class BulkRenamerApp(tk.Tk):
         flags_row.grid(row=row, column=0, columnspan=2, sticky=tk.W, padx=(20, 0), pady=(4, 0))
         regex_check = ttk.Checkbutton(flags_row, text="Regex", variable=self.regex_var)
         regex_check.pack(side=tk.LEFT, padx=(0, 12))
-        case_check = ttk.Checkbutton(flags_row, text="Учитывать регистр", variable=self.case_sensitive_var)
+        case_check = ttk.Checkbutton(flags_row, text="Match case", variable=self.case_sensitive_var)
         case_check.pack(side=tk.LEFT)
 
         self.custom_replace_widgets = [find_label, find_entry, replace_label, replace_entry, regex_check, case_check]
@@ -243,40 +244,40 @@ class BulkRenamerApp(tk.Tk):
         replace_box.columnconfigure(1, weight=1)
 
         # Префикс / Суффикс
-        affix_box = ttk.LabelFrame(parent, text="Префикс и суффикс", padding=8)
-        affix_box.pack(fill=tk.X, pady=(0, 8))
+        affix_box = ttk.LabelFrame(parent, text="Prefix and suffix", padding=8)
+        affix_box.pack(fill=tk.X, pady=(0, 4))
 
-        ttk.Label(affix_box, text="Префикс:").grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(affix_box, text="Prefix:").grid(row=0, column=0, sticky=tk.W)
         ttk.Entry(affix_box, textvariable=self.prefix_var).grid(row=0, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
 
-        ttk.Label(affix_box, text="Суффикс:").grid(row=1, column=0, sticky=tk.W)
+        ttk.Label(affix_box, text="Suffix:").grid(row=1, column=0, sticky=tk.W)
         ttk.Entry(affix_box, textvariable=self.suffix_var).grid(row=1, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
         affix_box.columnconfigure(1, weight=1)
 
         # Нумерация
-        num_box = ttk.LabelFrame(parent, text="Нумерация", padding=8)
-        num_box.pack(fill=tk.X, pady=(0, 8))
+        num_box = ttk.LabelFrame(parent, text="Numbering", padding=8)
+        num_box.pack(fill=tk.X, pady=(0, 4))
 
-        ttk.Checkbutton(num_box, text="Включить нумерацию", variable=self.numbering_var).grid(
+        ttk.Checkbutton(num_box, text="Enable numbering", variable=self.numbering_var).grid(
             row=0, column=0, columnspan=4, sticky=tk.W, pady=(0, 4)
         )
 
-        ttk.Label(num_box, text="Старт:").grid(row=1, column=0, sticky=tk.W)
+        ttk.Label(num_box, text="Start:").grid(row=1, column=0, sticky=tk.W)
         ttk.Spinbox(num_box, from_=0, to=999999, textvariable=self.num_start_var, width=6).grid(
             row=1, column=1, sticky=tk.W, padx=(4, 10), pady=2
         )
 
-        ttk.Label(num_box, text="Шаг:").grid(row=1, column=2, sticky=tk.W)
+        ttk.Label(num_box, text="Step:").grid(row=1, column=2, sticky=tk.W)
         ttk.Spinbox(num_box, from_=1, to=1000, textvariable=self.num_step_var, width=6).grid(
             row=1, column=3, sticky=tk.W, padx=(4, 0), pady=2
         )
 
-        ttk.Label(num_box, text="Цифр:").grid(row=2, column=0, sticky=tk.W)
+        ttk.Label(num_box, text="Digits:").grid(row=2, column=0, sticky=tk.W)
         ttk.Spinbox(num_box, from_=1, to=8, textvariable=self.num_pad_var, width=6).grid(
             row=2, column=1, sticky=tk.W, padx=(4, 10), pady=2
         )
 
-        ttk.Label(num_box, text="Где:").grid(row=2, column=2, sticky=tk.W)
+        ttk.Label(num_box, text="Position:").grid(row=2, column=2, sticky=tk.W)
         pos_combo = ttk.Combobox(
             num_box,
             textvariable=self.num_pos_var,
@@ -287,10 +288,10 @@ class BulkRenamerApp(tk.Tk):
         pos_combo.grid(row=2, column=3, sticky=tk.W, padx=(4, 0), pady=2)
 
         # Регистр и расширение
-        extra_box = ttk.LabelFrame(parent, text="Регистр и расширение", padding=8)
+        extra_box = ttk.LabelFrame(parent, text="Case and extension", padding=8)
         extra_box.pack(fill=tk.X)
 
-        ttk.Label(extra_box, text="Регистр имени:").grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(extra_box, text="Name case:").grid(row=0, column=0, sticky=tk.W)
         case_combo = ttk.Combobox(
             extra_box,
             textvariable=self.case_mode_var,
@@ -299,9 +300,9 @@ class BulkRenamerApp(tk.Tk):
         )
         case_combo.grid(row=0, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
 
-        ttk.Label(extra_box, text="Новое расширение:").grid(row=1, column=0, sticky=tk.W)
+        ttk.Label(extra_box, text="New extension:").grid(row=1, column=0, sticky=tk.W)
         ttk.Entry(extra_box, textvariable=self.new_ext_var).grid(row=1, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
-        ttk.Label(extra_box, text="(оставьте пустым, чтобы не менять)", style="Hint.TLabel").grid(
+        ttk.Label(extra_box, text="(leave empty to keep)", style="Hint.TLabel").grid(
             row=2, column=0, columnspan=2, sticky=tk.W, pady=(2, 0)
         )
         extra_box.columnconfigure(1, weight=1)
@@ -310,18 +311,18 @@ class BulkRenamerApp(tk.Tk):
         header_row = ttk.Frame(parent)
         header_row.pack(fill=tk.X, pady=(0, 6))
 
-        ttk.Label(header_row, text="2. Предпросмотр (клик по строке переключает выбор)", style="Title.TLabel").pack(
+        ttk.Label(header_row, text="3. Preview (click a row to toggle it)").pack(
             side=tk.LEFT
         )
-        ttk.Button(header_row, text="Снять выбор", command=lambda: self._set_all_selected(False)).pack(side=tk.RIGHT)
-        ttk.Button(header_row, text="Выбрать все", command=lambda: self._set_all_selected(True)).pack(
+        ttk.Button(header_row, text="Select none", command=lambda: self._set_all_selected(False)).pack(side=tk.RIGHT)
+        ttk.Button(header_row, text="Select all", command=lambda: self._set_all_selected(True)).pack(
             side=tk.RIGHT, padx=(0, 6)
         )
 
         view_row = ttk.Frame(parent)
         view_row.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(view_row, text="Вид:").pack(side=tk.LEFT, padx=(0, 6))
-        for value, label in (("lines", "Построчно"), ("columns", "Колонки")):
+        ttk.Label(view_row, text="View:").pack(side=tk.LEFT, padx=(0, 6))
+        for value, label in (("lines", "Lines"), ("columns", "Columns")):
             ttk.Radiobutton(
                 view_row, text=label, value=value, variable=self.view_mode_var, command=self._switch_view
             ).pack(side=tk.LEFT, padx=(0, 12))
@@ -374,7 +375,7 @@ class BulkRenamerApp(tk.Tk):
 
     def _choose_folder(self) -> None:
         initial = self.folder_var.get().strip() or str(Path.home())
-        selected = filedialog.askdirectory(initialdir=initial, title="Выберите папку с файлами")
+        selected = filedialog.askdirectory(initialdir=initial, title="Choose a folder with files")
         if selected:
             self.folder_var.set(selected)
             self._load_files()
@@ -386,7 +387,7 @@ class BulkRenamerApp(tk.Tk):
 
         root_path = Path(folder_text)
         if not root_path.is_dir():
-            messagebox.showerror("Ошибка", f"Папка не найдена:\n{folder_text}")
+            messagebox.showerror("Error", f"Folder not found:\n{folder_text}")
             return
 
         allowed_exts = parse_extensions(self.ext_filter_var.get())
@@ -433,7 +434,8 @@ class BulkRenamerApp(tk.Tk):
     def _recalculate_preview(self) -> None:
         if not self.items:
             self._refresh_tree()
-            self.status_var.set("Файлы не найдены или папка не выбрана.")
+            self.status_var.set("No files found or no folder selected.")
+            self.rename_btn.configure(state=tk.DISABLED)
             return
 
         prefix = self.prefix_var.get()
@@ -463,7 +465,7 @@ class BulkRenamerApp(tk.Tk):
                 try:
                     replace_rules.append((re.compile(find_text, flags), self.replace_var.get()))
                 except re.error as exc:
-                    regex_error = f"Ошибка Regex: {exc}"
+                    regex_error = f"Regex error: {exc}"
             else:
                 replace_rules.append((re.compile(re.escape(find_text), flags), self.replace_var.get()))
 
@@ -475,7 +477,7 @@ class BulkRenamerApp(tk.Tk):
         for item in self.items:
             if not item.selected:
                 item.new_name = item.source_path.name
-                item.status = "Пропущен"
+                item.status = "Skipped"
                 item.tag = "unchanged"
                 continue
 
@@ -502,7 +504,7 @@ class BulkRenamerApp(tk.Tk):
                     try:
                         stem = pattern.sub(replace_text, stem)
                     except re.error as exc:
-                        regex_error = f"Ошибка замены: {exc}"
+                        regex_error = f"Replace error: {exc}"
                         break
 
             stem = apply_case(stem, case_mode)
@@ -539,43 +541,44 @@ class BulkRenamerApp(tk.Tk):
                 continue
 
             if not item.new_name or item.new_name in (".", ".."):
-                item.status = "Пустое имя"
+                item.status = "Empty name"
                 item.tag = "conflict"
                 conflict_count += 1
                 continue
 
             if INVALID_CHARS_RE.search(item.new_name):
-                item.status = "Недопустимые символы"
+                item.status = "Invalid characters"
                 item.tag = "conflict"
                 conflict_count += 1
                 continue
 
             target_path = item.source_path.with_name(item.new_name)
             if target_path == item.source_path:
-                item.status = "Без изменений"
+                item.status = "Unchanged"
                 item.tag = "unchanged"
                 continue
 
             if target_counts.get(target_path, 0) > 1:
-                item.status = "Дубликат имени"
+                item.status = "Duplicate name"
                 item.tag = "conflict"
                 conflict_count += 1
                 continue
 
             if target_path.exists() and target_path not in selected_sources:
-                item.status = "Файл уже существует"
+                item.status = "File already exists"
                 item.tag = "conflict"
                 conflict_count += 1
                 continue
 
-            item.status = "Будет переименован"
+            item.status = "Will be renamed"
             item.tag = "changed"
             changed_count += 1
 
         self._refresh_tree()
         self.status_var.set(
-            f"Всего: {len(self.items)} | К переименованию: {changed_count} | Конфликтов: {conflict_count}"
+            f"Total: {len(self.items)} | To rename: {changed_count} | Conflicts: {conflict_count}"
         )
+        self.rename_btn.configure(state=tk.NORMAL if changed_count else tk.DISABLED)
 
     def _refresh_tree(self) -> None:
         lines_view = self.view_mode_var.get() == "lines"
@@ -604,34 +607,13 @@ class BulkRenamerApp(tk.Tk):
             row_tags.append(item.tag)
         self.table.set_rows(rows, row_tags)
 
-    def _reset_rules(self) -> None:
-        self.find_var.set("")
-        self.replace_var.set("")
-        self.regex_var.set(False)
-        self.case_sensitive_var.set(False)
-        for var in self.preset_vars.values():
-            var.set(False)
-        self.custom_replace_var.set(False)
-        self._update_custom_replace_state()
-        self.prefix_var.set("")
-        self.suffix_var.set("")
-        self.numbering_var.set(False)
-        self.num_start_var.set(1)
-        self.num_step_var.set(1)
-        self.num_pad_var.set(3)
-        self.num_pos_var.set("end")
-        self.case_mode_var.set("lower")
-        self.new_ext_var.set("")
-        self.date_mode_var.set("none")
-        self.date_with_time_var.set(True)
-
     def _execute_rename(self) -> None:
         conflicts = [item for item in self.items if item.selected and item.tag == "conflict"]
         if conflicts:
             messagebox.showwarning(
-                "Обнаружены конфликты",
-                f"Невозможно выполнить переименование: найдено конфликтов ({len(conflicts)}).\n"
-                "Исправьте правила или снимите выделение с проблемных файлов.",
+                "Conflicts found",
+                f"Cannot rename: {len(conflicts)} conflict(s) found.\n"
+                "Fix the rules or deselect the problem files.",
             )
             return
 
@@ -641,25 +623,18 @@ class BulkRenamerApp(tk.Tk):
             if item.selected and item.tag == "changed"
         ]
         if not to_rename:
-            messagebox.showinfo("Нет изменений", "Нет выбранных файлов для переименования.")
-            return
-
-        if not messagebox.askyesno(
-            "Подтверждение",
-            f"Переименовать выбранные файлы ({len(to_rename)} шт.)?",
-        ):
             return
 
         try:
             reverse_pairs = perform_two_phase_rename(to_rename)
         except OSError as exc:
-            messagebox.showerror("Ошибка переименования", f"Не удалось переименовать файлы:\n{exc}")
+            messagebox.showerror("Rename failed", f"Could not rename files:\n{exc}")
             self._load_files()
             return
 
         self.undo_history.append(reverse_pairs)
         self.undo_btn.configure(state=tk.NORMAL)
-        messagebox.showinfo("Готово", f"Успешно переименовано файлов: {len(to_rename)}.")
+        messagebox.showinfo("Done", f"Renamed {len(to_rename)} file(s).")
         self._load_files()
 
     def _undo_last(self) -> None:
@@ -667,20 +642,20 @@ class BulkRenamerApp(tk.Tk):
             return
         last_batch = self.undo_history[-1]
         if not messagebox.askyesno(
-            "Отмена переименования",
-            f"Вернуть прежние имена для {len(last_batch)} файлов?",
+            "Undo rename",
+            f"Restore previous names for {len(last_batch)} file(s)?",
         ):
             return
 
         try:
             perform_two_phase_rename(last_batch)
         except OSError as exc:
-            messagebox.showerror("Ошибка отмены", f"Не удалось отменить переименование:\n{exc}")
+            messagebox.showerror("Undo failed", f"Could not undo the rename:\n{exc}")
             return
 
         self.undo_history.pop()
         if not self.undo_history:
             self.undo_btn.configure(state=tk.DISABLED)
 
-        messagebox.showinfo("Отменено", "Прежние имена файлов восстановлены.")
+        messagebox.showinfo("Undone", "Previous file names restored.")
         self._load_files()
