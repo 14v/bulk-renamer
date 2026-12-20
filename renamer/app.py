@@ -13,6 +13,7 @@ from .core import (
     RenameItem,
     apply_case,
     diff_segments,
+    diff_sides,
     extract_date_from_name,
     file_creation_time,
     format_date_prefix,
@@ -34,6 +35,20 @@ DATE_MODES = (
     ("none", "Не менять"),
     ("created", "Добавить дату создания файла"),
     ("from_name", "Перенести дату из имени в начало"),
+)
+
+
+# Колонки предпросмотра: (ключ, заголовок, ширина в символах, растягивать)
+LINES_VIEW_COLUMNS = (
+    ("selected", "✓", 3, False),
+    ("name", "Текущее / новое имя", 60, True),
+    ("status", "Статус", 20, False),
+)
+COLUMNS_VIEW_COLUMNS = (
+    ("selected", "✓", 3, False),
+    ("old_name", "Текущее имя", 34, True),
+    ("new_name", "Новое имя", 34, True),
+    ("status", "Статус", 20, False),
 )
 
 
@@ -90,6 +105,7 @@ class BulkRenamerApp(tk.Tk):
         self.recursive_var = tk.BooleanVar(value=False)
         self.ext_filter_var = tk.StringVar(value="*")
 
+        self.view_mode_var = tk.StringVar(value="lines")
         self.date_mode_var = tk.StringVar(value="none")
         self.date_with_time_var = tk.BooleanVar(value=True)
 
@@ -150,8 +166,8 @@ class BulkRenamerApp(tk.Tk):
 
         rules_container = ttk.Frame(main_pane, padding=(0, 0, 8, 0))
         preview_container = ttk.Frame(main_pane, padding=(8, 0, 0, 0))
-        main_pane.add(rules_container, weight=1)
-        main_pane.add(preview_container, weight=3)
+        main_pane.add(rules_container, weight=0)
+        main_pane.add(preview_container, weight=1)
 
         self._build_rules_panel(rules_container)
         self._build_preview_panel(preview_container)
@@ -302,8 +318,31 @@ class BulkRenamerApp(tk.Tk):
             side=tk.RIGHT, padx=(0, 6)
         )
 
-        self.table = PreviewTable(parent, on_row_click=self._toggle_item)
+        view_row = ttk.Frame(parent)
+        view_row.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(view_row, text="Вид:").pack(side=tk.LEFT, padx=(0, 6))
+        for value, label in (("lines", "Построчно"), ("columns", "Колонки")):
+            ttk.Radiobutton(
+                view_row, text=label, value=value, variable=self.view_mode_var, command=self._switch_view
+            ).pack(side=tk.LEFT, padx=(0, 12))
+
+        self.tables = {
+            "lines": PreviewTable(
+                parent, LINES_VIEW_COLUMNS, on_row_click=self._toggle_item, line_spacing=1, row_gap=8
+            ),
+            "columns": PreviewTable(parent, COLUMNS_VIEW_COLUMNS, on_row_click=self._toggle_item),
+        }
+        self.table = self.tables[self.view_mode_var.get()]
         self.table.pack(fill=tk.BOTH, expand=True)
+
+    def _switch_view(self) -> None:
+        new_table = self.tables[self.view_mode_var.get()]
+        if new_table is self.table:
+            return
+        self.table.pack_forget()
+        self.table = new_table
+        self.table.pack(fill=tk.BOTH, expand=True)
+        self._refresh_tree()
 
     def _bind_traces(self) -> None:
         vars_to_watch = (
@@ -539,23 +578,29 @@ class BulkRenamerApp(tk.Tk):
         )
 
     def _refresh_tree(self) -> None:
-        rows: list[dict[str, list[tuple[str, str]]]] = []
+        lines_view = self.view_mode_var.get() == "lines"
+        rows: list[dict[str, list[list[tuple[str, str]]]]] = []
         row_tags: list[str] = []
         for item in self.items:
             mark = "✓" if item.selected else " "
             old_name = item.source_path.name
-            if item.selected and item.new_name != old_name:
-                new_parts = diff_segments(old_name, item.new_name)
+            changed = item.selected and item.new_name != old_name
+            row: dict[str, list[list[tuple[str, str]]]] = {
+                "selected": [[(mark, "same")]],
+                "status": [[(item.status, "same")]],
+            }
+            if lines_view:
+                folder = item.rel_display[: len(item.rel_display) - len(old_name)]
+                if changed:
+                    _old_parts, new_parts = diff_sides(old_name, item.new_name)
+                    row["name"] = [[(item.rel_display, "same")], [(folder, "same")] + new_parts]
+                else:
+                    row["name"] = [[(item.rel_display, "same")]]
             else:
-                new_parts = [(item.new_name, "same")]
-            rows.append(
-                {
-                    "selected": [(mark, "same")],
-                    "old_name": [(item.rel_display, "same")],
-                    "new_name": new_parts,
-                    "status": [(item.status, "same")],
-                }
-            )
+                new_parts = diff_segments(old_name, item.new_name) if changed else [(item.new_name, "same")]
+                row["old_name"] = [[(item.rel_display, "same")]]
+                row["new_name"] = [new_parts]
+            rows.append(row)
             row_tags.append(item.tag)
         self.table.set_rows(rows, row_tags)
 

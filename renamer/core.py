@@ -116,6 +116,37 @@ def perform_two_phase_rename(pairs: list[tuple[Path, Path]]) -> list[tuple[Path,
     return completed_reverse
 
 
+
+def diff_sides(old: str, new: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Подсветка для построчного режима: (части старого имени, части нового имени).
+
+    Старое: same / modified / removed. Новое: same / modified / added.
+    """
+    old_segments: list[tuple[str, str]] = []
+    new_segments: list[tuple[str, str]] = []
+
+    def push(segments: list[tuple[str, str]], text: str, tag: str) -> None:
+        if not text:
+            return
+        if segments and segments[-1][1] == tag:
+            segments[-1] = (segments[-1][0] + text, tag)
+        else:
+            segments.append((text, tag))
+
+    old_keys = [_diff_key(ch) for ch in old]
+    new_keys = [_diff_key(ch) for ch in new]
+    matcher = difflib.SequenceMatcher(None, old_keys, new_keys, autojunk=False)
+    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+        if op == "equal":
+            for old_ch, new_ch in zip(old[i1:i2], new[j1:j2]):
+                tag = "same" if old_ch == new_ch else "modified"
+                push(old_segments, old_ch, tag)
+                push(new_segments, new_ch, tag)
+            continue
+        push(old_segments, old[i1:i2], "removed")
+        push(new_segments, new[j1:j2], "added")
+    return old_segments, new_segments
+
 # --- Даты ---------------------------------------------------------------
 
 _Y = r"(?:19|20)\d\d"

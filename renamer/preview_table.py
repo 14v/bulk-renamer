@@ -7,20 +7,23 @@ from tkinter import ttk
 
 
 class PreviewTable(ttk.Frame):
-    """Таблица предпросмотра с цветовой подсветкой частей текста (на основе синхронных tk.Text)."""
+    """Таблица предпросмотра с цветовой подсветкой частей текста (на основе синхронных tk.Text).
 
-    # ключ, заголовок, ширина в символах, растягивать
-    COLUMNS = (
-        ("selected", "✓", 3, False),
-        ("old_name", "Текущее имя", 34, True),
-        ("new_name", "Новое имя", 34, True),
-        ("status", "Статус", 20, False),
-    )
+    Строка таблицы может занимать несколько строк текста (построчный режим).
+    """
 
-    def __init__(self, parent: tk.Misc, on_row_click) -> None:
+    def __init__(
+        self,
+        parent: tk.Misc,
+        columns: tuple[tuple[str, str, int, bool], ...],
+        on_row_click,
+        line_spacing: int = 4,
+        row_gap: int = 0,
+    ) -> None:
+        """columns: (ключ, заголовок, ширина в символах, растягивать)."""
         super().__init__(parent)
         self._on_row_click = on_row_click
-        self._row_count = 0
+        self._line_rows: list[int] = []
         self.texts: dict[str, tk.Text] = {}
 
         style = ttk.Style(self)
@@ -34,7 +37,7 @@ class PreviewTable(ttk.Frame):
         self.rowconfigure(0, weight=1)
         self.columnconfigure(0, weight=1)
 
-        for key, title, width, stretch in self.COLUMNS:
+        for key, title, width, stretch in columns:
             col = ttk.Frame(pane)
             anchor = tk.CENTER if key == "selected" else tk.W
             ttk.Label(col, text=title, anchor=anchor, style="PreviewHeading.TLabel").pack(fill=tk.X)
@@ -48,8 +51,8 @@ class PreviewTable(ttk.Frame):
                 borderwidth=0,
                 highlightthickness=0,
                 padx=6,
-                spacing1=4,
-                spacing3=4,
+                spacing1=line_spacing,
+                spacing3=line_spacing,
                 cursor="arrow",
                 takefocus=0,
                 exportselection=False,
@@ -59,6 +62,8 @@ class PreviewTable(ttk.Frame):
             if key == "selected":
                 text.tag_configure("center", justify=tk.CENTER)
 
+            # Отступ между строками таблицы, занимающими несколько строк текста
+            text.tag_configure("row_start", spacing1=line_spacing + row_gap)
             # Цвета строк (ниже по приоритету)
             text.tag_configure("changed", foreground="#202020")
             text.tag_configure("unchanged", foreground="#666666")
@@ -90,21 +95,25 @@ class PreviewTable(ttk.Frame):
     def _handle_click(self, text: tk.Text, event: tk.Event) -> str:
         line = int(text.index(f"@{event.x},{event.y}").split(".")[0])
         bbox = text.dlineinfo(f"{line}.0")
-        if bbox is not None and bbox[1] <= event.y < bbox[1] + bbox[3] and 1 <= line <= self._row_count:
-            self._on_row_click(line - 1)
+        if bbox is not None and bbox[1] <= event.y < bbox[1] + bbox[3] and 1 <= line <= len(self._line_rows):
+            self._on_row_click(self._line_rows[line - 1])
         return "break"
 
-    def set_rows(self, rows: list[dict[str, list[tuple[str, str]]]], row_tags: list[str]) -> None:
-        """rows: для каждой строки словарь колонка -> список (текст, тег части)."""
-        first_visible = self.texts["old_name"].yview()[0]
-        self._row_count = len(rows)
+    def set_rows(self, rows: list[dict[str, list[list[tuple[str, str]]]]], row_tags: list[str]) -> None:
+        """rows: для каждой строки словарь колонка -> строки текста, строка — список (текст, тег части)."""
+        first_visible = next(iter(self.texts.values())).yview()[0]
+        heights = [max(len(lines) for lines in row.values()) for row in rows]
+        self._line_rows = [idx for idx, height in enumerate(heights) for _ in range(height)]
         for key, text in self.texts.items():
             extra = ("center",) if key == "selected" else ()
             args: list = []
-            for row, row_tag in zip(rows, row_tags):
-                for chunk, part_tag in row[key]:
-                    args.extend((chunk, (row_tag, part_tag) + extra))
-                args.extend(("\n", (row_tag,) + extra))
+            for row, row_tag, height in zip(rows, row_tags, heights):
+                lines = row[key]
+                for line_no in range(height):
+                    line_tags = (row_tag, "row_start") if line_no == 0 else (row_tag,)
+                    for chunk, part_tag in lines[line_no] if line_no < len(lines) else ():
+                        args.extend((chunk, line_tags + (part_tag,) + extra))
+                    args.extend(("\n", line_tags + extra))
             text.configure(state=tk.NORMAL)
             text.delete("1.0", tk.END)
             if args:
