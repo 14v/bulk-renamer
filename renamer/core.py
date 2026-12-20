@@ -53,19 +53,39 @@ def parse_extensions(ext_filter: str) -> set[str]:
     return result
 
 
+def _diff_key(ch: str) -> str:
+    """Символ для сравнения: без учёта регистра, пробел и «_» считаются одинаковыми."""
+    if ch.isspace():
+        return "_"
+    lowered = ch.lower()
+    return lowered if len(lowered) == 1 else ch
+
+
 def diff_segments(old: str, new: str) -> list[tuple[str, str]]:
-    """Разбивает новое имя на части: same / added / removed (удалённые пробелы не показываются)."""
+    """Разбивает новое имя на части: same / modified / added / removed.
+
+    modified — изменились только регистр или пробел ↔ «_»; удалённые пробелы не показываются.
+    """
     segments: list[tuple[str, str]] = []
-    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+
+    def push(text: str, tag: str) -> None:
+        if not text:
+            return
+        if segments and segments[-1][1] == tag:
+            segments[-1] = (segments[-1][0] + text, tag)
+        else:
+            segments.append((text, tag))
+
+    old_keys = [_diff_key(ch) for ch in old]
+    new_keys = [_diff_key(ch) for ch in new]
+    matcher = difflib.SequenceMatcher(None, old_keys, new_keys, autojunk=False)
     for op, i1, i2, j1, j2 in matcher.get_opcodes():
         if op == "equal":
-            segments.append((new[j1:j2], "same"))
+            for old_ch, new_ch in zip(old[i1:i2], new[j1:j2]):
+                push(new_ch, "same" if old_ch == new_ch else "modified")
             continue
-        removed = "".join(ch for ch in old[i1:i2] if not ch.isspace())
-        if removed:
-            segments.append((removed, "removed"))
-        if j2 > j1:
-            segments.append((new[j1:j2], "added"))
+        push("".join(ch for ch in old[i1:i2] if not ch.isspace()), "removed")
+        push(new[j1:j2], "added")
     return segments
 
 

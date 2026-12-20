@@ -66,6 +66,7 @@ class PreviewTable(ttk.Frame):
             # Подсветка частей имени (выше по приоритету)
             text.tag_configure("added", foreground="#1b5e20", background="#c8f2c2")
             text.tag_configure("removed", foreground="#b00020", background="#f8d0d0", overstrike=True)
+            text.tag_configure("modified", foreground="#0d47a1", background="#cfe2ff")
 
             for seq in ("<Button-1>", "<B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
                 text.bind(seq, lambda _e: "break")
