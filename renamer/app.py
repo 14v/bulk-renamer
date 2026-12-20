@@ -27,6 +27,8 @@ from .preview_table import PreviewTable
 REPLACE_PRESETS: dict[str, tuple[str, str, bool]] = {
     "No spaces": (" ", "_", False),
 }
+# Пресеты, включённые при запуске
+DEFAULT_PRESETS = {"No spaces"}
 
 
 # Режимы блока «Дата»: значение -> подпись
@@ -60,6 +62,8 @@ class BulkRenamerApp(tk.Tk):
 
         self.items: list[RenameItem] = []
         self.undo_history: list[list[tuple[Path, Path]]] = []
+        # Файлы, переименованные последней операцией: новый путь -> прежнее имя
+        self.renamed_from: dict[Path, str] = {}
 
         self._setup_style()
         self._hide_hidden_files_in_dialogs()
@@ -112,7 +116,7 @@ class BulkRenamerApp(tk.Tk):
         self.replace_var = tk.StringVar()
         self.regex_var = tk.BooleanVar(value=False)
         self.case_sensitive_var = tk.BooleanVar(value=False)
-        self.preset_vars = {name: tk.BooleanVar(value=False) for name in REPLACE_PRESETS}
+        self.preset_vars = {name: tk.BooleanVar(value=name in DEFAULT_PRESETS) for name in REPLACE_PRESETS}
         self.custom_replace_var = tk.BooleanVar(value=False)
 
         self.prefix_var = tk.StringVar()
@@ -380,7 +384,10 @@ class BulkRenamerApp(tk.Tk):
             self.folder_var.set(selected)
             self._load_files()
 
-    def _load_files(self) -> None:
+    def _load_files(self, renamed_from: dict[Path, str] | None = None) -> None:
+        """Перечитывает папку; файлы загружаются невыбранными.
+        renamed_from — только что переименованные файлы: они показываются со статусом Renamed."""
+        self.renamed_from = renamed_from or {}
         folder_text = self.folder_var.get().strip()
         if not folder_text:
             return
@@ -408,7 +415,7 @@ class BulkRenamerApp(tk.Tk):
                 source_path=p,
                 rel_display=str(p.relative_to(root_path)),
                 new_name=p.name,
-                selected=True,
+                selected=False,
                 created=file_creation_time(p),
             )
             for p in found_files
@@ -477,8 +484,12 @@ class BulkRenamerApp(tk.Tk):
         for item in self.items:
             if not item.selected:
                 item.new_name = item.source_path.name
-                item.status = "Skipped"
-                item.tag = "unchanged"
+                if item.source_path in self.renamed_from:
+                    item.status = "Renamed"
+                    item.tag = "renamed"
+                else:
+                    item.status = "Skipped"
+                    item.tag = "unchanged"
                 continue
 
             stem = item.source_path.stem
@@ -570,7 +581,7 @@ class BulkRenamerApp(tk.Tk):
                 conflict_count += 1
                 continue
 
-            item.status = "Will be renamed"
+            item.status = "To rename"
             item.tag = "changed"
             changed_count += 1
 
@@ -586,22 +597,30 @@ class BulkRenamerApp(tk.Tk):
         row_tags: list[str] = []
         for item in self.items:
             mark = "✓" if item.selected else " "
-            old_name = item.source_path.name
-            changed = item.selected and item.new_name != old_name
+            current_name = item.source_path.name
+            folder = item.rel_display[: len(item.rel_display) - len(current_name)]
+            # Что показывать как «было» и «стало»
+            if item.selected:
+                before, after = current_name, item.new_name
+            elif item.source_path in self.renamed_from:
+                before, after = self.renamed_from[item.source_path], current_name
+            else:
+                before = after = current_name
+            changed = before != after
+
             row: dict[str, list[list[tuple[str, str]]]] = {
                 "selected": [[(mark, "same")]],
                 "status": [[(item.status, "same")]],
             }
             if lines_view:
-                folder = item.rel_display[: len(item.rel_display) - len(old_name)]
                 if changed:
-                    _old_parts, new_parts = diff_sides(old_name, item.new_name)
-                    row["name"] = [[(item.rel_display, "same")], [(folder, "same")] + new_parts]
+                    _old_parts, new_parts = diff_sides(before, after)
+                    row["name"] = [[(folder + before, "same")], [(folder, "same")] + new_parts]
                 else:
                     row["name"] = [[(item.rel_display, "same")]]
             else:
-                new_parts = diff_segments(old_name, item.new_name) if changed else [(item.new_name, "same")]
-                row["old_name"] = [[(item.rel_display, "same")]]
+                new_parts = diff_segments(before, after) if changed else [(after, "same")]
+                row["old_name"] = [[(folder + before, "same")]]
                 row["new_name"] = [new_parts]
             rows.append(row)
             row_tags.append(item.tag)
@@ -634,8 +653,7 @@ class BulkRenamerApp(tk.Tk):
 
         self.undo_history.append(reverse_pairs)
         self.undo_btn.configure(state=tk.NORMAL)
-        messagebox.showinfo("Done", f"Renamed {len(to_rename)} file(s).")
-        self._load_files()
+        self._load_files(renamed_from={new: old.name for new, old in reverse_pairs})
 
     def _undo_last(self) -> None:
         if not self.undo_history:

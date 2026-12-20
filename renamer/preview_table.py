@@ -68,6 +68,7 @@ class PreviewTable(ttk.Frame):
             text.tag_configure("changed", foreground="#202020")
             text.tag_configure("unchanged", foreground="#666666")
             text.tag_configure("conflict", foreground="#b00020", background="#fdecea")
+            text.tag_configure("renamed", foreground="#2e7d32")
             # Подсветка частей имени (выше по приоритету)
             text.tag_configure("added", foreground="#1b5e20", background="#c8f2c2")
             text.tag_configure("removed", foreground="#b00020", background="#f8d0d0", overstrike=True)
