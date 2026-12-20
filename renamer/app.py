@@ -12,17 +12,24 @@ from .core import INVALID_CHARS_RE, RenameItem, apply_case, diff_segments, parse
 from .preview_table import PreviewTable
 
 
+# Пресеты поиска и замены: название -> (найти, заменить на, regex)
+REPLACE_PRESETS: dict[str, tuple[str, str, bool]] = {
+    "Без пробелов": (" ", "_", False),
+}
+
+
 class BulkRenamerApp(tk.Tk):
     def __init__(self, initial_folder: Path | None = None) -> None:
         super().__init__()
         self.title("Массовое переименование файлов")
-        self.geometry("1080x700")
-        self.minsize(900, 580)
+        self.geometry("1080x760")
+        self.minsize(900, 660)
 
         self.items: list[RenameItem] = []
         self.undo_history: list[list[tuple[Path, Path]]] = []
 
         self._setup_style()
+        self._hide_hidden_files_in_dialogs()
         self._init_vars()
         self._build_ui()
         self._bind_traces()
@@ -30,6 +37,20 @@ class BulkRenamerApp(tk.Tk):
         if initial_folder is not None:
             self.folder_var.set(str(initial_folder))
             self.after_idle(self._load_files)
+
+    def _hide_hidden_files_in_dialogs(self) -> None:
+        """Скрывает скрытые файлы и папки в диалоге выбора Tk (Linux/Unix).
+
+        Вызов с неверным параметром заставляет Tk загрузить код диалога, чтобы
+        появились его переменные. На Windows и macOS используются системные диалоги,
+        там это ни на что не влияет.
+        """
+        try:
+            self.tk.call("catch", "tk_getOpenFile -foobarbaz")
+            self.tk.call("set", "::tk::dialog::file::showHiddenBtn", "1")
+            self.tk.call("set", "::tk::dialog::file::showHiddenVar", "0")
+        except tk.TclError:
+            pass
 
     def _setup_style(self) -> None:
         style = ttk.Style(self)
@@ -54,6 +75,8 @@ class BulkRenamerApp(tk.Tk):
         self.replace_var = tk.StringVar()
         self.regex_var = tk.BooleanVar(value=False)
         self.case_sensitive_var = tk.BooleanVar(value=False)
+        self.preset_vars = {name: tk.BooleanVar(value=False) for name in REPLACE_PRESETS}
+        self.custom_replace_var = tk.BooleanVar(value=False)
 
         self.prefix_var = tk.StringVar()
         self.suffix_var = tk.StringVar()
@@ -64,7 +87,7 @@ class BulkRenamerApp(tk.Tk):
         self.num_pad_var = tk.IntVar(value=3)
         self.num_pos_var = tk.StringVar(value="end")
 
-        self.case_mode_var = tk.StringVar(value="none")
+        self.case_mode_var = tk.StringVar(value="lower")
         self.new_ext_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Выберите папку с файлами для начала работы.")
 
@@ -113,7 +136,7 @@ class BulkRenamerApp(tk.Tk):
 
         # 3. Нижняя панель действий
         bottom_frame = ttk.Frame(root_frame, padding=(0, 10, 0, 0))
-        bottom_frame.pack(fill=tk.X)
+        bottom_frame.pack(side=tk.BOTTOM, fill=tk.X, before=main_pane)
 
         ttk.Label(bottom_frame, textvariable=self.status_var, style="Hint.TLabel").pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -134,16 +157,41 @@ class BulkRenamerApp(tk.Tk):
         replace_box = ttk.LabelFrame(parent, text="Поиск и замена", padding=8)
         replace_box.pack(fill=tk.X, pady=(0, 8))
 
-        ttk.Label(replace_box, text="Найти:").grid(row=0, column=0, sticky=tk.W)
-        ttk.Entry(replace_box, textvariable=self.find_var).grid(row=0, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
+        row = 0
+        for name, var in self.preset_vars.items():
+            ttk.Checkbutton(replace_box, text=name, variable=var).grid(row=row, column=0, columnspan=2, sticky=tk.W)
+            row += 1
 
-        ttk.Label(replace_box, text="Заменить на:").grid(row=1, column=0, sticky=tk.W)
-        ttk.Entry(replace_box, textvariable=self.replace_var).grid(row=1, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
+        ttk.Checkbutton(
+            replace_box,
+            text="Текст",
+            variable=self.custom_replace_var,
+            command=self._update_custom_replace_state,
+        ).grid(row=row, column=0, columnspan=2, sticky=tk.W)
+        row += 1
+
+        self.custom_replace_widgets: list[ttk.Widget] = []
+        find_label = ttk.Label(replace_box, text="Найти:")
+        find_label.grid(row=row, column=0, sticky=tk.W, padx=(20, 0))
+        find_entry = ttk.Entry(replace_box, textvariable=self.find_var)
+        find_entry.grid(row=row, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
+        row += 1
+
+        replace_label = ttk.Label(replace_box, text="Заменить на:")
+        replace_label.grid(row=row, column=0, sticky=tk.W, padx=(20, 0))
+        replace_entry = ttk.Entry(replace_box, textvariable=self.replace_var)
+        replace_entry.grid(row=row, column=1, sticky=tk.EW, padx=(6, 0), pady=2)
+        row += 1
 
         flags_row = ttk.Frame(replace_box)
-        flags_row.grid(row=2, column=0, columnspan=2, sticky=tk.W, pady=(4, 0))
-        ttk.Checkbutton(flags_row, text="Regex", variable=self.regex_var).pack(side=tk.LEFT, padx=(0, 12))
-        ttk.Checkbutton(flags_row, text="Учитывать регистр", variable=self.case_sensitive_var).pack(side=tk.LEFT)
+        flags_row.grid(row=row, column=0, columnspan=2, sticky=tk.W, padx=(20, 0), pady=(4, 0))
+        regex_check = ttk.Checkbutton(flags_row, text="Regex", variable=self.regex_var)
+        regex_check.pack(side=tk.LEFT, padx=(0, 12))
+        case_check = ttk.Checkbutton(flags_row, text="Учитывать регистр", variable=self.case_sensitive_var)
+        case_check.pack(side=tk.LEFT)
+
+        self.custom_replace_widgets = [find_label, find_entry, replace_label, replace_entry, regex_check, case_check]
+        self._update_custom_replace_state()
         replace_box.columnconfigure(1, weight=1)
 
         # Префикс / Суффикс
@@ -231,6 +279,8 @@ class BulkRenamerApp(tk.Tk):
             self.replace_var,
             self.regex_var,
             self.case_sensitive_var,
+            self.custom_replace_var,
+            *self.preset_vars.values(),
             self.prefix_var,
             self.suffix_var,
             self.numbering_var,
@@ -243,6 +293,11 @@ class BulkRenamerApp(tk.Tk):
         )
         for var in vars_to_watch:
             var.trace_add("write", lambda *_args: self._recalculate_preview())
+
+    def _update_custom_replace_state(self) -> None:
+        state = "!disabled" if self.custom_replace_var.get() else "disabled"
+        for widget in self.custom_replace_widgets:
+            widget.state([state])
 
     def _choose_folder(self) -> None:
         initial = self.folder_var.get().strip() or str(Path.home())
@@ -307,10 +362,6 @@ class BulkRenamerApp(tk.Tk):
             self.status_var.set("Файлы не найдены или папка не выбрана.")
             return
 
-        find_text = self.find_var.get()
-        replace_text = self.replace_var.get()
-        use_regex = self.regex_var.get()
-        case_sensitive = self.case_sensitive_var.get()
         prefix = self.prefix_var.get()
         suffix = self.suffix_var.get()
         use_num = self.numbering_var.get()
@@ -321,17 +372,24 @@ class BulkRenamerApp(tk.Tk):
         case_mode = self.case_mode_var.get()
         new_ext_raw = self.new_ext_var.get().strip()
 
+        # Правила замены: отмеченные пресеты, затем custom
         regex_error: str | None = None
-        compiled_pattern: re.Pattern[str] | None = None
-        if find_text:
-            flags = 0 if case_sensitive else re.IGNORECASE
-            if use_regex:
+        replace_rules: list[tuple[re.Pattern[str], str]] = []
+        for name, var in self.preset_vars.items():
+            if var.get():
+                find_text, replace_text, use_regex = REPLACE_PRESETS[name]
+                replace_rules.append((re.compile(find_text if use_regex else re.escape(find_text)), replace_text))
+
+        find_text = self.find_var.get()
+        if self.custom_replace_var.get() and find_text:
+            flags = 0 if self.case_sensitive_var.get() else re.IGNORECASE
+            if self.regex_var.get():
                 try:
-                    compiled_pattern = re.compile(find_text, flags)
+                    replace_rules.append((re.compile(find_text, flags), self.replace_var.get()))
                 except re.error as exc:
                     regex_error = f"Ошибка Regex: {exc}"
             else:
-                compiled_pattern = re.compile(re.escape(find_text), flags)
+                replace_rules.append((re.compile(re.escape(find_text), flags), self.replace_var.get()))
 
         # Вычисляем новые имена
         counter = num_start
@@ -348,11 +406,13 @@ class BulkRenamerApp(tk.Tk):
             stem = item.source_path.stem
             ext = item.source_path.suffix
 
-            if regex_error is None and compiled_pattern is not None:
-                try:
-                    stem = compiled_pattern.sub(replace_text, stem)
-                except re.error as exc:
-                    regex_error = f"Ошибка замены: {exc}"
+            if regex_error is None:
+                for pattern, replace_text in replace_rules:
+                    try:
+                        stem = pattern.sub(replace_text, stem)
+                    except re.error as exc:
+                        regex_error = f"Ошибка замены: {exc}"
+                        break
 
             stem = apply_case(stem, case_mode)
             stem = f"{prefix}{stem}{suffix}"
@@ -449,6 +509,10 @@ class BulkRenamerApp(tk.Tk):
         self.replace_var.set("")
         self.regex_var.set(False)
         self.case_sensitive_var.set(False)
+        for var in self.preset_vars.values():
+            var.set(False)
+        self.custom_replace_var.set(False)
+        self._update_custom_replace_state()
         self.prefix_var.set("")
         self.suffix_var.set("")
         self.numbering_var.set(False)
@@ -456,7 +520,7 @@ class BulkRenamerApp(tk.Tk):
         self.num_step_var.set(1)
         self.num_pad_var.set(3)
         self.num_pos_var.set("end")
-        self.case_mode_var.set("none")
+        self.case_mode_var.set("lower")
         self.new_ext_var.set("")
 
     def _execute_rename(self) -> None:
