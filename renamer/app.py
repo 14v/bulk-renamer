@@ -8,7 +8,18 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .core import INVALID_CHARS_RE, RenameItem, apply_case, diff_segments, parse_extensions, perform_two_phase_rename
+from .core import (
+    INVALID_CHARS_RE,
+    RenameItem,
+    apply_case,
+    diff_segments,
+    extract_date_from_name,
+    file_creation_time,
+    format_date_prefix,
+    join_date_and_name,
+    parse_extensions,
+    perform_two_phase_rename,
+)
 from .preview_table import PreviewTable
 
 
@@ -18,12 +29,20 @@ REPLACE_PRESETS: dict[str, tuple[str, str, bool]] = {
 }
 
 
+# Режимы блока «Дата»: значение -> подпись
+DATE_MODES = (
+    ("none", "Не менять"),
+    ("created", "Добавить дату создания файла"),
+    ("from_name", "Перенести дату из имени в начало"),
+)
+
+
 class BulkRenamerApp(tk.Tk):
     def __init__(self, initial_folder: Path | None = None) -> None:
         super().__init__()
         self.title("Массовое переименование файлов")
-        self.geometry("1080x760")
-        self.minsize(900, 660)
+        self.geometry("1080x880")
+        self.minsize(900, 800)
 
         self.items: list[RenameItem] = []
         self.undo_history: list[list[tuple[Path, Path]]] = []
@@ -70,6 +89,9 @@ class BulkRenamerApp(tk.Tk):
         self.folder_var = tk.StringVar()
         self.recursive_var = tk.BooleanVar(value=False)
         self.ext_filter_var = tk.StringVar(value="*")
+
+        self.date_mode_var = tk.StringVar(value="none")
+        self.date_with_time_var = tk.BooleanVar(value=True)
 
         self.find_var = tk.StringVar()
         self.replace_var = tk.StringVar()
@@ -153,6 +175,16 @@ class BulkRenamerApp(tk.Tk):
         self.rename_btn.pack(side=tk.RIGHT)
 
     def _build_rules_panel(self, parent: ttk.Frame) -> None:
+        # Дата
+        date_box = ttk.LabelFrame(parent, text="Дата", padding=8)
+        date_box.pack(fill=tk.X, pady=(0, 8))
+        for value, label in DATE_MODES:
+            ttk.Radiobutton(date_box, text=label, value=value, variable=self.date_mode_var).pack(anchor=tk.W)
+        time_row = ttk.Frame(date_box)
+        time_row.pack(fill=tk.X, pady=(4, 0))
+        ttk.Checkbutton(time_row, text="Со временем", variable=self.date_with_time_var).pack(side=tk.LEFT)
+        ttk.Label(time_row, text="2026-12-31_12-59_имя", style="Hint.TLabel").pack(side=tk.RIGHT)
+
         # Поиск и замена
         replace_box = ttk.LabelFrame(parent, text="Поиск и замена", padding=8)
         replace_box.pack(fill=tk.X, pady=(0, 8))
@@ -275,6 +307,8 @@ class BulkRenamerApp(tk.Tk):
 
     def _bind_traces(self) -> None:
         vars_to_watch = (
+            self.date_mode_var,
+            self.date_with_time_var,
             self.find_var,
             self.replace_var,
             self.regex_var,
@@ -335,6 +369,7 @@ class BulkRenamerApp(tk.Tk):
                 rel_display=str(p.relative_to(root_path)),
                 new_name=p.name,
                 selected=True,
+                created=file_creation_time(p),
             )
             for p in found_files
         ]
@@ -371,6 +406,8 @@ class BulkRenamerApp(tk.Tk):
         num_pos = self.num_pos_var.get()
         case_mode = self.case_mode_var.get()
         new_ext_raw = self.new_ext_var.get().strip()
+        date_mode = self.date_mode_var.get()
+        date_with_time = self.date_with_time_var.get()
 
         # Правила замены: отмеченные пресеты, затем custom
         regex_error: str | None = None
@@ -406,6 +443,21 @@ class BulkRenamerApp(tk.Tk):
             stem = item.source_path.stem
             ext = item.source_path.suffix
 
+            # Дата: определяем до остальных правил, ставим в самое начало в конце
+            date_prefix = ""
+            if date_mode == "created" and item.created is not None:
+                date_prefix = format_date_prefix(item.created, date_with_time)
+                # Не добавляем дату повторно, если имя уже с неё начинается
+                if stem == date_prefix:
+                    stem = ""
+                elif stem.startswith(f"{date_prefix}_"):
+                    stem = stem[len(date_prefix) + 1:]
+            elif date_mode == "from_name":
+                found = extract_date_from_name(stem)
+                if found is not None:
+                    moment, has_time, stem = found
+                    date_prefix = format_date_prefix(moment, date_with_time and has_time)
+
             if regex_error is None:
                 for pattern, replace_text in replace_rules:
                     try:
@@ -421,6 +473,9 @@ class BulkRenamerApp(tk.Tk):
                 num_str = str(counter).zfill(num_pad)
                 counter += num_step
                 stem = f"{num_str}_{stem}" if num_pos == "start" else f"{stem}_{num_str}"
+
+            if date_prefix:
+                stem = join_date_and_name(date_prefix, stem)
 
             if new_ext_raw:
                 cleaned_ext = new_ext_raw if new_ext_raw.startswith(".") else f".{new_ext_raw}"
@@ -522,6 +577,8 @@ class BulkRenamerApp(tk.Tk):
         self.num_pos_var.set("end")
         self.case_mode_var.set("lower")
         self.new_ext_var.set("")
+        self.date_mode_var.set("none")
+        self.date_with_time_var.set(True)
 
     def _execute_rename(self) -> None:
         conflicts = [item for item in self.items if item.selected and item.tag == "conflict"]

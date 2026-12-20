@@ -5,8 +5,10 @@ from __future__ import annotations
 import difflib
 import os
 import re
+import sys
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 
@@ -21,6 +23,7 @@ class RenameItem:
     selected: bool = True
     status: str = "Без изменений"
     tag: str = "unchanged"
+    created: datetime | None = None
 
 
 def apply_case(text: str, mode: str) -> str:
@@ -91,3 +94,75 @@ def perform_two_phase_rename(pairs: list[tuple[Path, Path]]) -> list[tuple[Path,
         raise exc
 
     return completed_reverse
+
+
+# --- Даты ---------------------------------------------------------------
+
+_Y = r"(?:19|20)\d\d"
+_M = r"0[1-9]|1[0-2]"
+_D = r"0[1-9]|[12]\d|3[01]"
+# Время после даты: " at 12.59.03", " в 12.59", "_12-59", "T12:59:03", " 12 59"
+_TIME = (
+    r"(?:(?:\s+(?:at|в)\s+|[ _T-])"
+    r"(?P<H>[01]?\d|2[0-3])[.:_ -]?(?P<Mi>[0-5]\d)(?:[.:_ -]?(?P<S>[0-5]\d))?)?"
+)
+DATE_PATTERNS = (
+    # 2026-12-31, 2026.12.31, 2026_12_31, 2026 12 31
+    re.compile(rf"(?<!\d)(?P<y>{_Y})(?P<sep>[-_. ])(?P<m>{_M})(?P=sep)(?P<d>{_D}){_TIME}(?!\d)", re.IGNORECASE),
+    # 31.12.2026, 31-12-2026, 31 12 2026
+    re.compile(rf"(?<!\d)(?P<d>{_D})(?P<sep>[-_. ])(?P<m>{_M})(?P=sep)(?P<y>{_Y}){_TIME}(?!\d)", re.IGNORECASE),
+    # 20261231, 20261231_125903
+    re.compile(rf"(?<!\d)(?P<y>{_Y})(?P<m>{_M})(?P<d>{_D}){_TIME}(?!\d)", re.IGNORECASE),
+)
+_EDGE_SEPARATORS = " _-."
+
+
+def file_creation_time(path: Path) -> datetime | None:
+    """Дата создания файла; где ОС её не даёт (обычно Linux) — дата изменения."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    birth = getattr(st, "st_birthtime", None)
+    if birth is None:
+        birth = st.st_ctime if sys.platform == "win32" else st.st_mtime
+    return datetime.fromtimestamp(birth)
+
+
+def format_date_prefix(moment: datetime, with_time: bool) -> str:
+    return moment.strftime("%Y-%m-%d_%H-%M" if with_time else "%Y-%m-%d")
+
+
+def extract_date_from_name(stem: str) -> tuple[datetime, bool, str] | None:
+    """Ищет дату в имени (берётся последняя найденная).
+
+    Возвращает (дата, найдено ли время, имя без даты) или None.
+    """
+    best: re.Match[str] | None = None
+    for pattern in DATE_PATTERNS:
+        for match in pattern.finditer(stem):
+            if best is None or match.start() > best.start():
+                best = match
+    if best is None:
+        return None
+
+    has_time = best.group("H") is not None
+    try:
+        moment = datetime(
+            int(best.group("y")),
+            int(best.group("m")),
+            int(best.group("d")),
+            int(best.group("H") or 0),
+            int(best.group("Mi") or 0),
+        )
+    except ValueError:  # например, 31 февраля
+        return None
+
+    left = stem[: best.start()].rstrip(_EDGE_SEPARATORS)
+    right = stem[best.end():].lstrip(_EDGE_SEPARATORS)
+    rest = f"{left} {right}" if left and right else left or right
+    return moment, has_time, rest.strip(_EDGE_SEPARATORS)
+
+
+def join_date_and_name(date_prefix: str, name: str) -> str:
+    return f"{date_prefix}_{name}" if name else date_prefix
