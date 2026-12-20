@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import sys
@@ -80,6 +81,128 @@ def resolve_initial_folder(argv: list[str]) -> Path | None:
         if cwd.is_dir():
             return cwd
     return None
+
+
+def diff_segments(old: str, new: str) -> list[tuple[str, str]]:
+    """Разбивает новое имя на части: same / added / removed (удалённые пробелы не показываются)."""
+    segments: list[tuple[str, str]] = []
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+        if op == "equal":
+            segments.append((new[j1:j2], "same"))
+            continue
+        removed = "".join(ch for ch in old[i1:i2] if not ch.isspace())
+        if removed:
+            segments.append((removed, "removed"))
+        if j2 > j1:
+            segments.append((new[j1:j2], "added"))
+    return segments
+
+
+class PreviewTable(ttk.Frame):
+    """Таблица предпросмотра с цветовой подсветкой частей текста (на основе синхронных tk.Text)."""
+
+    # ключ, заголовок, ширина в символах, растягивать
+    COLUMNS = (
+        ("selected", "✓", 3, False),
+        ("old_name", "Текущее имя", 34, True),
+        ("new_name", "Новое имя", 34, True),
+        ("status", "Статус", 20, False),
+    )
+
+    def __init__(self, parent: tk.Misc, on_row_click) -> None:
+        super().__init__(parent)
+        self._on_row_click = on_row_click
+        self._row_count = 0
+        self.texts: dict[str, tk.Text] = {}
+
+        style = ttk.Style(self)
+        style.configure("PreviewHeading.TLabel", padding=(6, 4), relief=tk.RIDGE)
+
+        pane = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
+        pane.grid(row=0, column=0, sticky=tk.NSEW)
+
+        self.y_scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._yview)
+        self.y_scroll.grid(row=0, column=1, sticky=tk.NS)
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+
+        for key, title, width, stretch in self.COLUMNS:
+            col = ttk.Frame(pane)
+            anchor = tk.CENTER if key == "selected" else tk.W
+            ttk.Label(col, text=title, anchor=anchor, style="PreviewHeading.TLabel").pack(fill=tk.X)
+            text = tk.Text(
+                col,
+                width=width,
+                height=1,
+                wrap=tk.NONE,
+                font="TkDefaultFont",
+                background="#ffffff",
+                borderwidth=0,
+                highlightthickness=0,
+                padx=6,
+                spacing1=4,
+                spacing3=4,
+                cursor="arrow",
+                takefocus=0,
+                exportselection=False,
+                yscrollcommand=self._on_text_scroll,
+            )
+            text.pack(fill=tk.BOTH, expand=True)
+            if key == "selected":
+                text.tag_configure("center", justify=tk.CENTER)
+
+            # Цвета строк (ниже по приоритету)
+            text.tag_configure("changed", foreground="#202020")
+            text.tag_configure("unchanged", foreground="#666666")
+            text.tag_configure("conflict", foreground="#b00020", background="#fdecea")
+            # Подсветка частей имени (выше по приоритету)
+            text.tag_configure("added", foreground="#1b5e20", background="#c8f2c2")
+            text.tag_configure("removed", foreground="#b00020", background="#f8d0d0", overstrike=True)
+
+            for seq in ("<Button-1>", "<B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+                text.bind(seq, lambda _e: "break")
+            text.bind("<ButtonRelease-1>", lambda e, t=text: self._handle_click(t, e))
+
+            text.configure(state=tk.DISABLED)
+            self.texts[key] = text
+            pane.add(col, weight=1 if stretch else 0)
+
+    def _yview(self, *args) -> None:
+        for text in self.texts.values():
+            text.yview(*args)
+
+    def _on_text_scroll(self, first: str, last: str) -> None:
+        self.y_scroll.set(first, last)
+        target = float(first)
+        for text in self.texts.values():
+            if abs(text.yview()[0] - target) > 1e-9:
+                text.yview_moveto(target)
+
+    def _handle_click(self, text: tk.Text, event: tk.Event) -> str:
+        line = int(text.index(f"@{event.x},{event.y}").split(".")[0])
+        bbox = text.dlineinfo(f"{line}.0")
+        if bbox is not None and bbox[1] <= event.y < bbox[1] + bbox[3] and 1 <= line <= self._row_count:
+            self._on_row_click(line - 1)
+        return "break"
+
+    def set_rows(self, rows: list[dict[str, list[tuple[str, str]]]], row_tags: list[str]) -> None:
+        """rows: для каждой строки словарь колонка -> список (текст, тег части)."""
+        first_visible = self.texts["old_name"].yview()[0]
+        self._row_count = len(rows)
+        for key, text in self.texts.items():
+            extra = ("center",) if key == "selected" else ()
+            args: list = []
+            for row, row_tag in zip(rows, row_tags):
+                for chunk, part_tag in row[key]:
+                    args.extend((chunk, (row_tag, part_tag) + extra))
+                args.extend(("\n", (row_tag,) + extra))
+            text.configure(state=tk.NORMAL)
+            text.delete("1.0", tk.END)
+            if args:
+                text.insert(tk.END, *args)
+            text.configure(state=tk.DISABLED)
+            text.yview_moveto(first_visible)
 
 
 class BulkRenamerApp(tk.Tk):
@@ -292,37 +415,8 @@ class BulkRenamerApp(tk.Tk):
             side=tk.RIGHT, padx=(0, 6)
         )
 
-        tree_frame = ttk.Frame(parent)
-        tree_frame.pack(fill=tk.BOTH, expand=True)
-
-        columns = ("selected", "old_name", "new_name", "status")
-        self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings", selectmode="browse")
-        self.tree.heading("selected", text="✓")
-        self.tree.heading("old_name", text="Текущее имя")
-        self.tree.heading("new_name", text="Новое имя")
-        self.tree.heading("status", text="Статус")
-
-        self.tree.column("selected", width=36, anchor=tk.CENTER, stretch=False)
-        self.tree.column("old_name", width=260, anchor=tk.W)
-        self.tree.column("new_name", width=260, anchor=tk.W)
-        self.tree.column("status", width=150, anchor=tk.W, stretch=False)
-
-        self.tree.tag_configure("changed", foreground="#0b5394")
-        self.tree.tag_configure("unchanged", foreground="#666666")
-        self.tree.tag_configure("conflict", foreground="#b00020", background="#fdecea")
-
-        y_scroll = ttk.Scrollbar(tree_frame, orient=tk.VERTICAL, command=self.tree.yview)
-        x_scroll = ttk.Scrollbar(tree_frame, orient=tk.HORIZONTAL, command=self.tree.xview)
-        self.tree.configure(yscrollcommand=y_scroll.set, xscrollcommand=x_scroll.set)
-
-        self.tree.grid(row=0, column=0, sticky=tk.NSEW)
-        y_scroll.grid(row=0, column=1, sticky=tk.NS)
-        x_scroll.grid(row=1, column=0, sticky=tk.EW)
-
-        tree_frame.rowconfigure(0, weight=1)
-        tree_frame.columnconfigure(0, weight=1)
-
-        self.tree.bind("<ButtonRelease-1>", self._on_tree_click)
+        self.table = PreviewTable(parent, on_row_click=self._toggle_item)
+        self.table.pack(fill=tk.BOTH, expand=True)
 
     def _bind_traces(self) -> None:
         vars_to_watch = (
@@ -389,11 +483,7 @@ class BulkRenamerApp(tk.Tk):
             item.selected = value
         self._recalculate_preview()
 
-    def _on_tree_click(self, event: tk.Event) -> None:
-        row_id = self.tree.identify_row(event.y)
-        if not row_id:
-            return
-        idx = int(row_id)
+    def _toggle_item(self, idx: int) -> None:
         if 0 <= idx < len(self.items):
             self.items[idx].selected = not self.items[idx].selected
             self._recalculate_preview()
@@ -527,16 +617,25 @@ class BulkRenamerApp(tk.Tk):
         )
 
     def _refresh_tree(self) -> None:
-        self.tree.delete(*self.tree.get_children())
-        for idx, item in enumerate(self.items):
+        rows: list[dict[str, list[tuple[str, str]]]] = []
+        row_tags: list[str] = []
+        for item in self.items:
             mark = "✓" if item.selected else " "
-            self.tree.insert(
-                "",
-                tk.END,
-                iid=str(idx),
-                values=(mark, item.rel_display, item.new_name, item.status),
-                tags=(item.tag,),
+            old_name = item.source_path.name
+            if item.selected and item.new_name != old_name:
+                new_parts = diff_segments(old_name, item.new_name)
+            else:
+                new_parts = [(item.new_name, "same")]
+            rows.append(
+                {
+                    "selected": [(mark, "same")],
+                    "old_name": [(item.rel_display, "same")],
+                    "new_name": new_parts,
+                    "status": [(item.status, "same")],
+                }
             )
+            row_tags.append(item.tag)
+        self.table.set_rows(rows, row_tags)
 
     def _reset_rules(self) -> None:
         self.find_var.set("")
